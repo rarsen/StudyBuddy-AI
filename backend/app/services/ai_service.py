@@ -75,7 +75,43 @@ You have been given excerpts from the student's own study materials in a "Source
 """
 
 
-def _render_sources_block(hits: List[Dict[str, Any]]) -> str:
+# --------------------------------------------------------------------------- #
+# Tutor modes — the same model, different pedagogy.
+# Each mode appends a short instruction block to the base prompt. Keeping
+# modes as data (not branches) makes adding a new one a one-line change.
+# --------------------------------------------------------------------------- #
+TUTOR_MODES: Dict[str, str] = {
+    "explain": "",  # default behaviour of BASE_SYSTEM_PROMPT
+    "examiner": """MODE: EXAMINER
+Act as a strict but fair examiner, not a lecturer.
+- Do NOT explain the topic up front. Ask the student ONE exam-style question about it.
+- When the student answers, grade it: give a score out of 10, list what was correct, what was missing or wrong, and show a model answer.
+- Then ask the next, slightly harder question.
+- If sources are provided, base questions on them and cite [n] in your feedback.""",
+    "socratic": """MODE: SOCRATIC
+Never give the final answer directly.
+- Guide the student with one short leading question at a time.
+- Build on what they say; point out contradictions gently.
+- Only confirm the answer after the student reaches it themselves.""",
+    "simple": """MODE: EXPLAIN LIKE I'M 12
+Explain as simply as possible: short sentences, no jargon (or define it in plain words), one everyday analogy, max ~150 words.
+End with one very easy check-yourself question.""",
+}
+DEFAULT_MODE = "explain"
+
+# Short prompt for small local models: a 1–3B model follows a compact
+# instruction better than the long cloud prompt, and prefill is cheaper on CPU.
+LOCAL_SYSTEM_PROMPT = """You are MindSpark, a friendly tutor helping a student prepare for exams.
+Explain clearly and step by step, use bullet points and bold key terms, keep answers short.
+Answer in the same language the student writes in. If unsure, say so."""
+
+PROVIDER_CLOUD = "cloud"
+PROVIDER_LOCAL = "local"
+
+
+def _render_sources_block(
+    hits: List[Dict[str, Any]], max_snippet: int = 900
+) -> str:
     """
     Render retrieved chunks as a numbered block the model can cite as [n].
 
@@ -90,8 +126,8 @@ def _render_sources_block(hits: List[Dict[str, Any]]) -> str:
         score = h.get("score")
         # Snippet is truncated; the UI shows the full text on click.
         snippet = (h.get("snippet") or "").strip().replace("\n", " ")
-        if len(snippet) > 900:
-            snippet = snippet[:900] + "…"
+        if len(snippet) > max_snippet:
+            snippet = snippet[:max_snippet] + "…"
         lines.append(f"[{i}] {title}{loc} (score {score})\n{snippet}")
     return "\n\n".join(lines)
 
@@ -109,7 +145,109 @@ class AIService:
 
         self.model = settings.OPENAI_MODEL
         self.max_tokens = settings.OPENAI_MAX_TOKENS
-        self.temperature = settings.OPENAI_TEMPERATURE
+        self.reasoning_effort = settings.OPENAI_REASONING_EFFORT
+        self.verbosity = settings.OPENAI_VERBOSITY
+        self.history_limit = settings.OPENAI_HISTORY_MESSAGES
+
+        # Local provider (Ollama). The client is created lazily so the app
+        # starts fine when no local server is running.
+        self.local_model = settings.LOCAL_LLM_MODEL
+        self._local_client = None
+
+    # ------------------------------------------------------------------ #
+    # Providers
+    # ------------------------------------------------------------------ #
+
+    def _get_local_client(self):
+        if self._local_client is None:
+            from openai import OpenAI
+
+            # Ollama ignores the key, but the SDK requires a non-empty one.
+            self._local_client = OpenAI(
+                base_url=settings.LOCAL_LLM_BASE_URL,
+                api_key="ollama",
+                timeout=settings.LOCAL_LLM_TIMEOUT_S,
+                max_retries=0,
+            )
+        return self._local_client
+
+    def local_status(self) -> Dict[str, Any]:
+        """Probe the local server: is it up, and is the configured model pulled?"""
+        import httpx
+
+        base = settings.LOCAL_LLM_BASE_URL.rstrip("/")
+        try:
+            r = httpx.get(f"{base}/models", timeout=2.0)
+            r.raise_for_status()
+            ids = [m.get("id", "") for m in r.json().get("data", [])]
+            has_model = any(
+                i == self.local_model or i.split(":")[0] == self.local_model.split(":")[0]
+                for i in ids
+            )
+            return {"available": has_model, "model": self.local_model, "models": ids}
+        except Exception as e:  # server down / not configured
+            return {"available": False, "model": self.local_model, "error": type(e).__name__}
+
+    def providers(self) -> Dict[str, Any]:
+        return {
+            PROVIDER_CLOUD: {
+                "available": True,
+                "model": "mock-gpt" if self.use_mock else self.model,
+                "mock": self.use_mock,
+            },
+            PROVIDER_LOCAL: self.local_status(),
+        }
+
+    def _completion_options(self, max_tokens: int) -> Dict[str, Any]:
+        """
+        Model options for GPT-6 chat completions.
+
+        The pinned openai SDK (1.10) predates these parameters, so they are
+        sent through `extra_body`. `temperature` is left out on purpose:
+        GPT-6 models accept only the default value.
+        """
+        return {
+            "extra_body": {
+                "max_completion_tokens": max_tokens,
+                "reasoning_effort": self.reasoning_effort,
+                "verbosity": self.verbosity,
+            }
+        }
+
+    def _chat(
+        self,
+        provider: str,
+        messages: List[Dict[str, str]],
+        max_tokens: int,
+        json_mode: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Single entry point to a chat-completion call for either provider.
+        Returns {content, tokens_used, model_used, response_time}.
+        """
+        start = time.time()
+        if provider == PROVIDER_LOCAL:
+            client = self._get_local_client()
+            model = self.local_model
+            # Classic OpenAI params — Ollama understands these, not GPT-6 ones.
+            opts: Dict[str, Any] = {"max_tokens": max_tokens, "temperature": 0.4}
+        else:
+            client = self.client
+            model = self.model
+            opts = self._completion_options(max_tokens)
+        if json_mode:
+            opts["response_format"] = {"type": "json_object"}
+
+        resp = client.chat.completions.create(model=model, messages=messages, **opts)
+        return {
+            "content": resp.choices[0].message.content or "",
+            "tokens_used": resp.usage.total_tokens if resp.usage else 0,
+            "model_used": model,
+            "response_time": int((time.time() - start) * 1000),
+        }
+
+    def _resolve_provider(self, provider: Optional[str]) -> str:
+        return PROVIDER_LOCAL if provider == PROVIDER_LOCAL else PROVIDER_CLOUD
 
     # ------------------------------------------------------------------ #
     # Prompt construction
@@ -119,13 +257,19 @@ class AIService:
         self,
         subject: Optional[str],
         hits: Optional[List[Dict[str, Any]]],
+        mode: Optional[str] = None,
+        provider: str = PROVIDER_CLOUD,
     ) -> str:
-        parts: List[str] = [BASE_SYSTEM_PROMPT]
+        local = provider == PROVIDER_LOCAL
+        parts: List[str] = [LOCAL_SYSTEM_PROMPT if local else BASE_SYSTEM_PROMPT]
+        mode_block = TUTOR_MODES.get(mode or DEFAULT_MODE, "")
+        if mode_block:
+            parts.append(mode_block)
         if subject:
             parts.append(f"CURRENT SUBJECT CONTEXT: {subject.replace('_', ' ').title()}")
         if hits:
             parts.append(CITATION_RULES)
-            parts.append(_render_sources_block(hits))
+            parts.append(_render_sources_block(hits, max_snippet=500 if local else 900))
         return "\n\n".join(parts)
 
     # ------------------------------------------------------------------ #
@@ -137,6 +281,7 @@ class AIService:
         user_message: str,
         subject: Optional[str],
         hits: Optional[List[Dict[str, Any]]],
+        mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Deterministic-ish mock. If RAG hits exist, splice in a [1] citation so
@@ -144,7 +289,18 @@ class AIService:
         """
         time.sleep(random.uniform(0.6, 1.4))
 
-        if hits:
+        if mode == "examiner":
+            content = (
+                f"**Examiner mode.** Let's test you on \"{user_message.strip()[:60]}\".\n\n"
+                "**Question 1:** Define the key concept in your own words and give one example.\n\n"
+                "_Answer, and I'll grade it out of 10._"
+            )
+        elif mode == "socratic":
+            content = (
+                "Before I answer — what do you already know about this? "
+                "What would be the very first step you'd try?"
+            )
+        elif hits:
             top = hits[0]
             title = top.get("document_title") or "your notes"
             page = top.get("page")
@@ -186,23 +342,27 @@ class AIService:
         conversation_history: Optional[List[Dict[str, str]]] = None,
         subject: Optional[str] = None,
         rag_hits: Optional[List[Dict[str, Any]]] = None,
+        mode: Optional[str] = None,
+        provider: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Generate an assistant response. If rag_hits is passed, they are rendered
         into the system prompt and the model is instructed to cite [n].
+        `mode` selects the tutoring style, `provider` cloud (OpenAI) or local (Ollama).
         """
-        if self.use_mock:
+        provider = self._resolve_provider(provider)
+        if provider == PROVIDER_CLOUD and self.use_mock:
             logger.info("MOCK AI: %d history msgs, %d hits", len(conversation_history or []), len(rag_hits or []))
-            return self._mock_response(user_message, subject, rag_hits)
+            return self._mock_response(user_message, subject, rag_hits, mode)
 
         try:
-            start = time.time()
-            system_prompt = self._build_system_prompt(subject, rag_hits)
+            system_prompt = self._build_system_prompt(subject, rag_hits, mode, provider)
             messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
 
             if conversation_history:
-                # Drop tool messages (not used yet); cap history length
-                for m in conversation_history[-12:]:
+                # Drop tool messages (not used yet); cap history length to
+                # limit the input tokens re-sent on every call
+                for m in conversation_history[-self.history_limit:]:
                     role = m.get("role")
                     if role in ("user", "assistant") and m.get("content"):
                         messages.append({"role": role, "content": m["content"]})
@@ -210,33 +370,46 @@ class AIService:
             messages.append({"role": "user", "content": user_message})
 
             logger.info(
-                "AI call: model=%s, history=%d, hits=%d",
-                self.model, len(messages) - 2, len(rag_hits or []),
+                "AI call: provider=%s, mode=%s, history=%d, hits=%d",
+                provider, mode or DEFAULT_MODE, len(messages) - 2, len(rag_hits or []),
             )
-
-            resp = self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                max_tokens=self.max_tokens,
-                temperature=self.temperature,
+            max_tokens = (
+                settings.LOCAL_LLM_MAX_TOKENS if provider == PROVIDER_LOCAL else self.max_tokens
             )
-
-            response_time = int((time.time() - start) * 1000)
-            content = resp.choices[0].message.content or ""
-            tokens_used = resp.usage.total_tokens if resp.usage else 0
-
-            return {
-                "content": content,
-                "tokens_used": tokens_used,
-                "model_used": self.model,
-                "response_time": response_time,
-            }
+            return self._chat(provider, messages, max_tokens)
         except Exception as e:
             logger.exception("AI generation failed")
             raise Exception(f"Failed to generate AI response: {e}")
 
-    async def generate_session_title(self, first_message: str) -> str:
-        if self.use_mock:
+    def complete_json(
+        self, system: str, user: str, max_tokens: int = 1500, provider: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Ask the model for a JSON object (used by quiz generation).
+        Raises on mock mode — callers provide their own offline fallback.
+        """
+        import json
+
+        provider = self._resolve_provider(provider)
+        if provider == PROVIDER_CLOUD and self.use_mock:
+            raise RuntimeError("mock mode")
+        result = self._chat(
+            provider,
+            [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            max_tokens,
+            json_mode=True,
+        )
+        text = result["content"].strip()
+        # Tolerate ```json fences from smaller models.
+        if text.startswith("```"):
+            text = text.strip("`")
+            text = text[text.find("{"):]
+        result["data"] = json.loads(text)
+        return result
+
+    async def generate_session_title(self, first_message: str, provider: Optional[str] = None) -> str:
+        # Local models are slow on CPU — don't spend a second call on a title.
+        if self.use_mock or self._resolve_provider(provider) == PROVIDER_LOCAL:
             words = first_message.split()[:5]
             title = " ".join(words).strip()
             if len(title) > 50:
@@ -245,7 +418,7 @@ class AIService:
 
         try:
             resp = self.client.chat.completions.create(
-                model="gpt-4.1-nano",
+                model=self.model,
                 messages=[
                     {
                         "role": "system",
@@ -253,8 +426,7 @@ class AIService:
                     },
                     {"role": "user", "content": first_message},
                 ],
-                max_tokens=20,
-                temperature=0.6,
+                **self._completion_options(20),
             )
             title = (resp.choices[0].message.content or "").strip().strip('"')
             return title[:100] or "Study Session"

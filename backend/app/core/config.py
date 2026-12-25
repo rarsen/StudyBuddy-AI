@@ -38,9 +38,33 @@ class Settings(BaseSettings):
 
     # OpenAI Configuration
     OPENAI_API_KEY: str
-    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4.1-nano")
-    OPENAI_MAX_TOKENS: int = int(os.getenv("OPENAI_MAX_TOKENS", "1000"))
-    OPENAI_TEMPERATURE: float = float(os.getenv("OPENAI_TEMPERATURE", "0.5"))
+    # gpt-6-luna is the cheapest model ($0.10 in / $0.50 out per 1M tokens).
+    # GPT-6 models reject `max_tokens` and any non-default `temperature`;
+    # the output cap is sent as `max_completion_tokens` instead.
+    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-6-luna")
+    OPENAI_MAX_TOKENS: int = int(os.getenv("OPENAI_MAX_TOKENS", "600"))
+    # "none" = no hidden reasoning tokens (they are billed as output).
+    # Supported: none, low, medium, high, xhigh.
+    OPENAI_REASONING_EFFORT: str = os.getenv("OPENAI_REASONING_EFFORT", "none")
+    # "low" = shorter answers = fewer output tokens. Supported: low, medium, high.
+    OPENAI_VERBOSITY: str = os.getenv("OPENAI_VERBOSITY", "low")
+    # How many previous chat messages are re-sent as context with each call.
+    OPENAI_HISTORY_MESSAGES: int = int(os.getenv("OPENAI_HISTORY_MESSAGES", "6"))
+
+    # Local / offline LLM (Ollama serving an open-weights model pulled from
+    # the Hugging Face ecosystem, e.g. Qwen2.5). Ollama exposes an
+    # OpenAI-compatible API, so the same SDK client is reused with a
+    # different base_url — no extra dependency.
+    LOCAL_LLM_BASE_URL: str = os.getenv("LOCAL_LLM_BASE_URL", "http://ollama:11434/v1")
+    LOCAL_LLM_MODEL: str = os.getenv("LOCAL_LLM_MODEL", "qwen2.5:1.5b")
+    LOCAL_LLM_MAX_TOKENS: int = int(os.getenv("LOCAL_LLM_MAX_TOKENS", "350"))
+    # CPU-only inference is slow; give it room before giving up.
+    LOCAL_LLM_TIMEOUT_S: int = int(os.getenv("LOCAL_LLM_TIMEOUT_S", "240"))
+    # Fewer, shorter sources keep prompt prefill fast on a CPU.
+    LOCAL_LLM_MAX_SOURCES: int = int(os.getenv("LOCAL_LLM_MAX_SOURCES", "3"))
+
+    # Self-check quiz generation
+    QUIZ_QUESTIONS: int = int(os.getenv("QUIZ_QUESTIONS", "5"))
 
     # Embedding Configuration (RAG)
     EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")

@@ -193,7 +193,7 @@ function UploadModal({ file, onClose, onUploaded }) {
 }
 
 function DocumentDetail({ doc, onClose }) {
-  const { t } = useI18n()
+  const { t, tc } = useI18n()
   const [chunks, setChunks] = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -215,7 +215,7 @@ function DocumentDetail({ doc, onClose }) {
               <h3 className="font-display text-lg font-bold text-ink-900 dark:text-ink-100 truncate">{doc.title}</h3>
               <p className="text-xs text-ink-500 dark:text-ink-400 mt-0.5 truncate">{doc.filename}</p>
               <div className="mt-2 flex gap-2 text-xs text-ink-500 dark:text-ink-400">
-                <span>{t('documents.chunksCount', { count: doc.chunk_count })}</span>
+                <span>{tc('documents.chunksCount', doc.chunk_count)}</span>
                 <span>·</span>
                 <span>{t('documents.charsCount', { count: (doc.char_count / 1000).toFixed(1) })}</span>
               </div>
@@ -262,7 +262,7 @@ function DocumentDetail({ doc, onClose }) {
 }
 
 export default function Documents() {
-  const { t, lang } = useI18n()
+  const { t, tc, lang } = useI18n()
   const dateLocale = lang === 'uk' ? uk : undefined
   const [docs, setDocs] = useState([])
   const [loading, setLoading] = useState(true)
@@ -404,7 +404,7 @@ export default function Documents() {
                     )}
 
                     <div className="mt-4 flex items-center justify-between text-xs text-ink-500 dark:text-ink-400">
-                      <span>{t('documents.chunksCount', { count: d.chunk_count })}</span>
+                      <span>{tc('documents.chunksCount', d.chunk_count)}</span>
                       <span>{formatDistanceToNow(new Date(d.created_at), { addSuffix: true, locale: dateLocale })}</span>
                     </div>
 
@@ -412,12 +412,23 @@ export default function Documents() {
                       <button
                         onClick={() => startGroundedChat(d)}
                         disabled={d.status !== 'ready' || startingChat}
-                        className="btn btn-primary text-xs px-3 py-2 flex-1"
+                        className="btn btn-primary text-xs px-2.5 py-2 flex-1 whitespace-nowrap"
                       >
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                           <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
                         </svg>
                         {t('documents.chatAbout')}
+                      </button>
+                      <button
+                        onClick={() => navigate(`/quiz/${d.id}`)}
+                        disabled={d.status !== 'ready'}
+                        className="btn btn-secondary text-xs px-2.5 py-2 flex-1 whitespace-nowrap disabled:opacity-40"
+                        title={t('documents.quizMe')}
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                        </svg>
+                        {t('documents.quizMe')}
                       </button>
                       <button
                         onClick={() => setDetail(d)}

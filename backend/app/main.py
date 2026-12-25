@@ -73,6 +73,8 @@ async def startup_event():
                 "ADD COLUMN IF NOT EXISTS citations jsonb",
                 "ALTER TABLE IF EXISTS chat_messages "
                 "ADD COLUMN IF NOT EXISTS tool_calls jsonb",
+                "ALTER TABLE IF EXISTS quiz_questions "
+                "ADD COLUMN IF NOT EXISTS source json",
             )
             for sql in schema_patches:
                 try:

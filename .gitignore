@@ -19,7 +19,9 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-
+*.docx
+*.pptx
+*.png
 # Virtual Environment
 venv/
 ENV/

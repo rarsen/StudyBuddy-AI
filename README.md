@@ -78,6 +78,19 @@ MindSpark is an intelligent chatbot that provides:
 4. **Session History**: Track all study sessions and conversations
 5. **Subject Categorization**: Organize questions by subject area
 6. **Response Quality Analysis**: AI evaluates its own response quality
+7. **Source-grounded answers (RAG)**: upload PDF/TXT/MD notes, answers cite them inline as [n]
+8. **"Test yourself" quizzes**: multiple-choice questions generated from a document, graded server-side, each linked to the source passage (offline fill-in-the-blank fallback without an API key)
+9. **Tutor modes**: Explain / Examiner (grades your answer out of 10) / Socratic / Simple
+10. **Local LLM mode**: run fully offline on an open-weights model (Qwen2.5 via Ollama), switchable per message in the chat
+
+### Local LLM (optional)
+
+```bash
+docker compose --profile local-llm up -d ollama
+docker exec ollama ollama pull qwen2.5:1.5b   # one-time, ~1 GB
+```
+
+Reload the chat page and the **Local** toggle becomes active. On a CPU-only laptop expect ~1 minute per answer.
 
 ## Installation & Setup
 
@@ -180,6 +193,9 @@ Key endpoints:
 - `POST /api/chat/message`: Send message to AI
 - `GET /api/chat/sessions`: Retrieve chat history
 - `GET /api/users/profile`: Get user profile
+- `GET /api/chat/providers`: Available model providers (cloud / local)
+- `POST /api/quizzes/generate`: Generate a quiz from a document
+- `POST /api/quizzes/{id}/submit`: Grade answers server-side
 
 
 ## Project Structure

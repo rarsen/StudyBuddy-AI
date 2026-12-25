@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useI18n } from '../context/I18nContext'
-import { chatService } from '../services/chat'
+import { chatService, getProviders } from '../services/chat'
 import { documentsService } from '../services/documents'
 import Layout from '../components/Layout'
 import ReactMarkdown from 'react-markdown'
@@ -23,6 +23,29 @@ const SUBJECT_CHIP = {
 
 const SUGGESTION_EMOJI = ['💡', '📐', '📚', '💻', '🧪', '🗣️']
 
+const MODES = [
+  { id: 'explain', icon: '💡' },
+  { id: 'examiner', icon: '🎓' },
+  { id: 'socratic', icon: '🤔' },
+  { id: 'simple', icon: '🧸' },
+]
+
+function readPref(key, fallback) {
+  try {
+    return localStorage.getItem(key) || fallback
+  } catch {
+    return fallback
+  }
+}
+
+function writePref(key, value) {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    /* storage unavailable — preference just won't persist */
+  }
+}
+
 function Chat() {
   const { sessionId } = useParams()
   const [messages, setMessages] = useState([])
@@ -31,6 +54,9 @@ function Chat() {
   const [error, setError] = useState('')
   const [session, setSession] = useState(null)
   const [groundingDoc, setGroundingDoc] = useState(null)
+  const [mode, setMode] = useState(() => readPref('tutorMode', 'explain'))
+  const [provider, setProvider] = useState(() => readPref('llmProvider', 'cloud'))
+  const [providers, setProviders] = useState(null)
   const messagesEndRef = useRef(null)
   const textareaRef = useRef(null)
   const { user } = useAuth()
@@ -50,6 +76,27 @@ function Chat() {
   useEffect(() => {
     scrollToBottom()
   }, [messages, loading])
+
+  useEffect(() => {
+    getProviders()
+      .then((p) => {
+        setProviders(p)
+        // Fall back to cloud if the local server went away since last visit.
+        if (!p?.local?.available) setProvider('cloud')
+      })
+      .catch(() => setProviders(null))
+  }, [])
+
+  const chooseMode = (m) => {
+    setMode(m)
+    writePref('tutorMode', m)
+  }
+
+  const chooseProvider = (p) => {
+    if (p === 'local' && !providers?.local?.available) return
+    setProvider(p)
+    writePref('llmProvider', p)
+  }
 
   useEffect(() => {
     if (!textareaRef.current) return
@@ -109,6 +156,8 @@ function Chat() {
       const response = await chatService.sendMessage({
         content: userMessage,
         session_id: sessionId ? parseInt(sessionId) : null,
+        mode,
+        provider,
       })
 
       if (!sessionId) {
@@ -301,6 +350,15 @@ function Chat() {
                             </svg>
                             {(message.response_time / 1000).toFixed(1)}s
                           </span>
+                          {message.model_used && (
+                            <span
+                              className={`inline-flex items-center gap-1 font-mono ${
+                                message.model_used.includes(':') ? 'text-emerald-600 dark:text-emerald-400' : ''
+                              }`}
+                            >
+                              {message.model_used.includes(':') ? '💻' : '☁️'} {message.model_used}
+                            </span>
+                          )}
                           {message.tokens_used && (
                             <span className="inline-flex items-center gap-1">
                               <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
@@ -324,10 +382,13 @@ function Chat() {
                     AI
                   </div>
                   <div className="bg-white dark:bg-ink-900 rounded-2xl rounded-tl-md px-4 py-3.5 border border-ink-100 dark:border-ink-800 shadow-soft">
-                    <div className="flex gap-1.5">
+                    <div className="flex gap-1.5 items-center">
                       <div className="w-2 h-2 bg-primary-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
                       <div className="w-2 h-2 bg-primary-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
                       <div className="w-2 h-2 bg-primary-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+                      {provider === 'local' && (
+                        <span className="ml-2 text-xs text-ink-500 dark:text-ink-400">{t('chat.localThinking')}</span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -346,6 +407,59 @@ function Chat() {
                 {error}
               </div>
             )}
+
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t('chat.modeLabel')}>
+                {MODES.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={mode === m.id}
+                    onClick={() => chooseMode(m.id)}
+                    title={t(`chat.modes.${m.id}.hint`)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all ${
+                      mode === m.id
+                        ? 'bg-primary-600 text-white border-primary-600 shadow-sm'
+                        : 'bg-white dark:bg-ink-800 text-ink-600 dark:text-ink-300 border-ink-200 dark:border-ink-700 hover:border-primary-300'
+                    }`}
+                  >
+                    {m.icon} {t(`chat.modes.${m.id}.label`)}
+                  </button>
+                ))}
+              </div>
+              <div className="inline-flex rounded-lg border border-ink-200 dark:border-ink-700 overflow-hidden text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => chooseProvider('cloud')}
+                  title={t('chat.providerCloudHint', { model: providers?.cloud?.model || 'GPT' })}
+                  className={`px-2.5 py-1 transition-colors ${
+                    provider === 'cloud'
+                      ? 'bg-ink-900 text-white dark:bg-ink-100 dark:text-ink-900'
+                      : 'bg-white dark:bg-ink-800 text-ink-600 dark:text-ink-300'
+                  }`}
+                >
+                  ☁️ {t('chat.providerCloud')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => chooseProvider('local')}
+                  disabled={!providers?.local?.available}
+                  title={
+                    providers?.local?.available
+                      ? t('chat.providerLocalHint', { model: providers.local.model })
+                      : t('chat.providerLocalOff')
+                  }
+                  className={`px-2.5 py-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                    provider === 'local'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white dark:bg-ink-800 text-ink-600 dark:text-ink-300'
+                  }`}
+                >
+                  💻 {t('chat.providerLocal')}
+                </button>
+              </div>
+            </div>
 
             <form onSubmit={handleSubmit} className="relative">
               <div className="flex items-end gap-2 rounded-2xl border border-ink-200 dark:border-ink-700 bg-white dark:bg-ink-800 px-3 py-2.5 focus-within:border-primary-400 focus-within:ring-2 focus-within:ring-primary-200 dark:focus-within:ring-primary-500/30 transition-all shadow-soft">

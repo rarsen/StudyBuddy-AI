@@ -9,6 +9,7 @@ import Dashboard from './pages/Dashboard'
 import Chat from './pages/Chat'
 import Documents from './pages/Documents'
 import Profile from './pages/Profile'
+import Quiz from './pages/Quiz'
 
 function LoadingScreen() {
   return (
@@ -83,6 +84,14 @@ function App() {
             element={
               <PrivateRoute>
                 <Documents />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/quiz/:documentId"
+            element={
+              <PrivateRoute>
+                <Quiz />
               </PrivateRoute>
             }
           />

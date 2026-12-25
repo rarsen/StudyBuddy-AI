@@ -38,3 +38,8 @@ export const chatService = {
   }
 }
 
+
+export async function getProviders() {
+  const { data } = await api.get('/chat/providers')
+  return data
+}

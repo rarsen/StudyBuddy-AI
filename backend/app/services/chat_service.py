@@ -31,7 +31,8 @@ from app.schemas.chat import (
     MessageCreate,
     MessageResponse,
 )
-from app.services.ai_service import ai_service, sanitize_citations
+from app.core.config import settings
+from app.services.ai_service import PROVIDER_LOCAL, ai_service, sanitize_citations
 from app.services.rag_service import rag_service
 
 
@@ -195,6 +196,10 @@ class ChatService:
 
         # --- RAG retrieval --------------------------------------------
         hits = ChatService._retrieve_for_message(db, user, session, message_data.content)
+        if message_data.provider == PROVIDER_LOCAL:
+            # Small CPU-bound models: fewer sources = faster prefill. Truncate
+            # BEFORE generation so [n] numbering matches what is persisted.
+            hits = hits[: settings.LOCAL_LLM_MAX_SOURCES]
 
         # --- LLM generation -------------------------------------------
         try:
@@ -203,12 +208,20 @@ class ChatService:
                 conversation_history=conversation_history,
                 subject=session.subject.value if session.subject else None,
                 rag_hits=hits,
+                mode=message_data.mode,
+                provider=message_data.provider,
             )
         except Exception:
             db.rollback()
+            detail = (
+                "Local model is not reachable. Start it with: "
+                "docker compose --profile local-llm up -d ollama"
+                if message_data.provider == PROVIDER_LOCAL
+                else "Failed to generate AI response. Please try again."
+            )
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to generate AI response. Please try again.",
+                detail=detail,
             )
 
         # Strip any hallucinated citation markers out of the assistant output.
@@ -230,7 +243,7 @@ class ChatService:
         if session.message_count == 2 and session.title == "New Study Session":
             try:
                 session.title = await ai_service.generate_session_title(
-                    message_data.content
+                    message_data.content, provider=message_data.provider
                 )
             except Exception:
                 pass

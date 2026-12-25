@@ -15,9 +15,18 @@ from app.schemas.chat import (
     ChatResponse
 )
 from app.services.chat_service import chat_service
+from app.services.ai_service import ai_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+@router.get(
+    "/providers",
+    summary="Which LLM providers are available (cloud OpenAI / local Ollama)",
+)
+def get_providers(current_user: User = Depends(get_current_user)):
+    return ai_service.providers()
 
 
 @router.post(

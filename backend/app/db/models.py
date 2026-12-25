@@ -314,6 +314,9 @@ class QuizQuestion(Base):
 
     explanation = Column(Text)
     topic = Column(String(200))
+    # Provenance: the document chunk the question was generated from
+    # ({chunk_id, document_id, document_title, page, snippet}).
+    source = Column(JSON)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

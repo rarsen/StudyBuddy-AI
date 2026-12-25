@@ -5,7 +5,7 @@ Pydantic models for chat-related API operations
 
 from pydantic import BaseModel, Field, ConfigDict
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from app.db.models import MessageRole, Subject
 
 
@@ -21,6 +21,10 @@ class MessageCreate(MessageBase):
     """
     session_id: Optional[int] = None
     subject: Optional[Subject] = None
+    # Tutoring style: explain (default) | examiner | socratic | simple
+    mode: Optional[Literal["explain", "examiner", "socratic", "simple"]] = "explain"
+    # Model provider: cloud (OpenAI) | local (Ollama on this machine)
+    provider: Optional[Literal["cloud", "local"]] = "cloud"
 
 
 class Citation(BaseModel):
